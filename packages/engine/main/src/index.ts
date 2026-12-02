@@ -47,7 +47,7 @@ import {
   type WasmSourceOptions,
   type WorkerSource,
 } from './wasm-source';
-import type { EngineWorkerInit } from './worker/bootstrap';
+import type { EngineMemoryOptions, EngineWorkerInit } from './worker/bootstrap';
 import { nextJobId } from './worker/jobIds';
 import type { JobId } from './worker/protocol';
 import { findEngineWorkerFile, prebundledDevWasm } from './worker-files';
@@ -63,7 +63,7 @@ export type { Transport } from './transport/Transport';
 export { BrowserWorkerTransport } from './transport/BrowserWorkerTransport';
 export { LazyTransport } from './transport/LazyTransport';
 export type { WorkerRequest, WorkerResponse } from './worker/protocol';
-export type { EngineWorkerInit } from './worker/bootstrap';
+export type { EngineMemoryOptions, EngineWorkerInit } from './worker/bootstrap';
 export { LocalDocumentAnnotationsService } from './document/LocalDocumentAnnotationsService';
 export { LocalDocumentPagesService } from './document/LocalDocumentPagesService';
 export { BrowserImageEncoder } from './render/BrowserImageEncoder';
@@ -154,6 +154,7 @@ export function createLocalEngineWithWorker(
 function workerBoot(
   delivery: WorkerSource | undefined,
   wasmOptions: WasmSourceOptions,
+  memory?: EngineMemoryOptions,
 ): {
   spawn: () => Promise<Transport>;
   lazyOptions: LazyTransportOptions;
@@ -170,7 +171,7 @@ function workerBoot(
       !wasmOptions.wasmBinary
     ) {
       const ready = resolveWasmSourceAsync(wasmOptions).then((wasm) => {
-        postWorkerInit(delivery, wasm);
+        postWorkerInit(delivery, wasm, memory);
         return watchWorkerReady(delivery);
       });
       void ready.catch(() => {});
@@ -179,7 +180,7 @@ function workerBoot(
         lazyOptions: { onAbandon: () => delivery.terminate() },
       };
     }
-    postWorkerInit(delivery, resolveWasmSource(wasmOptions));
+    postWorkerInit(delivery, resolveWasmSource(wasmOptions), memory);
     const ready = watchWorkerReady(delivery);
     // A dormant engine must not surface an unhandled rejection if the worker
     // init-errors before anything boots; spawn() re-awaits the original.
@@ -208,7 +209,7 @@ function workerBoot(
             ? await resolveWasmSourceAsync(wasmOptions)
             : resolveWasmSource(wasmOptions);
       const spawned = await createEngineWorker(delivery, configuredUrl);
-      postWorkerInit(spawned.worker, wasm);
+      postWorkerInit(spawned.worker, wasm, memory);
       try {
         const transport = await BrowserWorkerTransport.spawn(spawned.worker);
         spawned.destroy();
@@ -242,9 +243,14 @@ function workerBoot(
   };
 }
 
-function postWorkerInit(worker: Worker, wasm: ResolvedWasmSource): void {
+function postWorkerInit(
+  worker: Worker,
+  wasm: ResolvedWasmSource,
+  memory?: EngineMemoryOptions,
+): void {
   const init: EngineWorkerInit = { kind: 'init', wasmUrl: wasm.wasmUrl };
   if (wasm.wasmBinary) init.wasmBinary = wasm.wasmBinary;
+  if (memory) init.memory = memory;
   worker.postMessage(init, wasm.wasmBinary ? [wasm.wasmBinary] : []);
 }
 
@@ -380,6 +386,15 @@ export interface LocalEngineRecipeOptions extends WasmSourceOptions {
   defaultFallbackFonts?: boolean;
   /** WorkerQueue concurrency (default 1). */
   concurrency?: number;
+  /**
+   * What the engine keeps in its memory between jobs: parsed pages (384 MB by
+   * default) and decoded images (128 MB). The worker's WebAssembly memory grows
+   * to hold them and is not given back while the worker lives, so an app that
+   * reads documents of thousands of pages can set them lower, for a smaller
+   * worker and a little more parsing when a page is come back to. For the
+   * engine in a worker; an engine in this thread keeps the defaults.
+   */
+  memory?: EngineMemoryOptions;
   /** Custom raster encoder (thumbnails / image export). */
   imageEncoder?: LocalImageEncoder;
   /**
@@ -431,7 +446,7 @@ export interface LocalEngineRecipeOptions extends WasmSourceOptions {
 export function localEngine(options: LocalEngineRecipeOptions = {}): LocalEngine {
   const boot = runsInThisThread(options)
     ? { spawn: () => startInlineTransport(options.runtime, options), lazyOptions: {} }
-    : workerBoot(options.worker, options);
+    : workerBoot(options.worker, options, options.memory);
   const transport = new LazyTransport(async () => {
     // Spawn and font fetches run in parallel; nothing queued by the caller can
     // reach the worker until this factory resolves.

@@ -25,6 +25,19 @@ import { createPdfRuntime } from '@embedpdf/engine-runtime';
 
 import type { WorkerRequest } from './protocol';
 
+/**
+ * How much the engine keeps in its memory between jobs, so that the next job
+ * on the same page is fast. Its WebAssembly memory grows to hold it and is
+ * never given back while the worker lives, so on documents of thousands of
+ * pages these set how large the worker gets.
+ */
+export interface EngineMemoryOptions {
+  /** Bytes of parsed pages kept between jobs. Default: 384 MB; 0 keeps none. */
+  parsedPagesBytes?: number;
+  /** Bytes of decoded images kept between jobs that write nothing. Default: 128 MB; 0 keeps none. */
+  decodedImagesBytes?: number;
+}
+
 /** The first message every engine worker expects. */
 export interface EngineWorkerInit {
   kind: 'init';
@@ -33,6 +46,8 @@ export interface EngineWorkerInit {
   wasmUrl?: string;
   /** Pre-fetched `embedpdf.wasm` bytes (transferred) — wins over `wasmUrl`. */
   wasmBinary?: ArrayBuffer;
+  /** What the engine keeps in memory between jobs. Omitted = the defaults. */
+  memory?: EngineMemoryOptions;
 }
 
 /**
@@ -60,9 +75,13 @@ function boot(scope: DedicatedWorkerGlobalScope, init: EngineWorkerInit): void {
     // transfer manifest the producing handler declared. We forward both
     // straight to `postMessage`'s second argument so any declared buffers
     // move zero-copy back to the main thread.
-    const host = new WorkerHost(runtime, (pack: WirePack<WorkerResponse>) => {
-      scope.postMessage(pack.payload, pack.transfer as Transferable[]);
-    });
+    const host = new WorkerHost(
+      runtime,
+      (pack: WirePack<WorkerResponse>) => {
+        scope.postMessage(pack.payload, pack.transfer as Transferable[]);
+      },
+      hostMemoryOptions(init.memory),
+    );
 
     scope.onmessage = (event: MessageEvent<WorkerRequest>) => {
       host.receive(event.data);
@@ -72,6 +91,21 @@ function boot(scope: DedicatedWorkerGlobalScope, init: EngineWorkerInit): void {
   })().catch((err) => {
     scope.postMessage({ kind: 'init-error', error: describeBootError(err, init) });
   });
+}
+
+/** The engine host's options for what `memory` asks; a left-out one keeps the host's default. */
+export function hostMemoryOptions(memory: EngineMemoryOptions | undefined): {
+  parsedPageBudgetBytes?: number;
+  decodedImageBudgetBytes?: number;
+} {
+  return {
+    ...(memory?.parsedPagesBytes !== undefined
+      ? { parsedPageBudgetBytes: memory.parsedPagesBytes }
+      : {}),
+    ...(memory?.decodedImagesBytes !== undefined
+      ? { decodedImageBudgetBytes: memory.decodedImagesBytes }
+      : {}),
+  };
 }
 
 /**
