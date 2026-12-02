@@ -97,10 +97,6 @@ export function createInteractionController(
     return cursors?.[tool.cursor] ?? tool.cursor;
   };
   const syncCursor = (): void => ctx.state.update(setCursor, resolveCursor());
-  let closed = false;
-  ctx.cleanup(() => {
-    closed = true;
-  });
 
   // ── tools ─────────────────────────────────────────────────────────────
 
@@ -238,7 +234,7 @@ export function createInteractionController(
       else toolCursors.set(id, cursors);
       // A layer gives its tool's cursor back as it unmounts, which for the layers of a document
       // that closed is after the instance has: there is no cursor left to resolve then.
-      if (!closed) syncCursor();
+      if (ctx.isLive()) syncCursor();
     },
     registerTool: (tool, options) => {
       const stored = addTool(tool, options?.replace ?? false);
