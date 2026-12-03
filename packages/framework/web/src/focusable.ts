@@ -152,9 +152,32 @@ const ARROW_ROLES = new Set([
 ]);
 
 /**
+ * Whether Left or Right still has somewhere to take a text field's caret: Left while the caret
+ * is not at the start, Right while it is not at the end, either while text is selected (the key
+ * then lets go of the selection). At the edge the key is free for what is around the field, so a
+ * field in a toolbar does not hold the arrows for good and cut off the controls after it. A
+ * field whose caret can't be read (an email field) keeps the key.
+ */
+function caretCanMove(input: HTMLInputElement, key: string): boolean {
+  let start: number | null;
+  let end: number | null;
+  try {
+    start = input.selectionStart;
+    end = input.selectionEnd;
+  } catch {
+    return true;
+  }
+  if (start === null || end === null || start !== end) return true;
+  const rtl = input.ownerDocument.defaultView?.getComputedStyle(input).direction === 'rtl';
+  const towardsEnd = key === (rtl ? 'ArrowLeft' : 'ArrowRight');
+  return towardsEnd ? end < input.value.length : start > 0;
+}
+
+/**
  * Whether a focused control uses `key` itself, so a keyboard model around it
  * must leave the key alone: a text field moves its caret with Left, Right,
- * Home and End; a select changes with Up and Down; a slider takes them all.
+ * Home and End (Left and Right only while the caret can still move that way);
+ * a select changes with Up and Down; a slider takes them all.
  */
 export function usesKey(element: Element, key: string): boolean {
   const horizontal = key === 'ArrowLeft' || key === 'ArrowRight' || key === 'Home' || key === 'End';
@@ -164,7 +187,10 @@ export function usesKey(element: Element, key: string): boolean {
   if (element.tagName === 'SELECT') return vertical;
   if (element.tagName === 'INPUT') {
     const type = (element.getAttribute('type') ?? '').toLowerCase();
-    return STEPPED_INPUT_TYPES.has(type) || (TEXT_INPUT_TYPES.has(type) && horizontal);
+    if (STEPPED_INPUT_TYPES.has(type)) return true;
+    if (!TEXT_INPUT_TYPES.has(type) || !horizontal) return false;
+    if (key === 'Home' || key === 'End') return true;
+    return caretCanMove(element as HTMLInputElement, key);
   }
   const role = element.getAttribute('role');
   return role !== null && ARROW_ROLES.has(role);

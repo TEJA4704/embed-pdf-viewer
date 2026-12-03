@@ -96,6 +96,9 @@ describe('usesKey', () => {
       <input id="checkbox" type="checkbox" />
     `);
     const element = (id: string) => root.querySelector(`#${id}`)!;
+    const text = element('text') as HTMLInputElement;
+    text.value = 'abc';
+    text.setSelectionRange(1, 1);
     expect(usesKey(element('text'), 'ArrowLeft')).toBe(true);
     expect(usesKey(element('text'), 'Home')).toBe(true);
     expect(usesKey(element('text'), 'ArrowDown')).toBe(false);
@@ -106,6 +109,31 @@ describe('usesKey', () => {
     expect(usesKey(element('button'), 'ArrowRight')).toBe(false);
     expect(usesKey(element('checkbox'), 'ArrowRight')).toBe(false);
     expect(usesKey(element('text'), 'Enter')).toBe(false);
+  });
+
+  it('frees Left and Right at the edge of a text field, where the caret has nowhere to go', () => {
+    const root = html(`<input id="text" value="abc" /><input id="empty" /><input id="rtl" dir="rtl" value="abc" />`);
+    const text = root.querySelector<HTMLInputElement>('#text')!;
+    text.setSelectionRange(3, 3);
+    expect(usesKey(text, 'ArrowRight')).toBe(false);
+    expect(usesKey(text, 'ArrowLeft')).toBe(true);
+    expect(usesKey(text, 'End')).toBe(true);
+    text.setSelectionRange(0, 0);
+    expect(usesKey(text, 'ArrowLeft')).toBe(false);
+    expect(usesKey(text, 'ArrowRight')).toBe(true);
+    // Selected text: either arrow lets go of the selection first.
+    text.setSelectionRange(0, 3);
+    expect(usesKey(text, 'ArrowLeft')).toBe(true);
+    expect(usesKey(text, 'ArrowRight')).toBe(true);
+    const empty = root.querySelector<HTMLInputElement>('#empty')!;
+    expect(usesKey(empty, 'ArrowLeft')).toBe(false);
+    expect(usesKey(empty, 'ArrowRight')).toBe(false);
+    // Right-to-left text: the end of the text is on the left.
+    const rtl = root.querySelector<HTMLInputElement>('#rtl')!;
+    rtl.style.direction = 'rtl';
+    rtl.setSelectionRange(3, 3);
+    expect(usesKey(rtl, 'ArrowLeft')).toBe(false);
+    expect(usesKey(rtl, 'ArrowRight')).toBe(true);
   });
 });
 

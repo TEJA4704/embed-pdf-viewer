@@ -101,9 +101,26 @@ describe('attachRovingFocus', () => {
 
   it('leaves a text field its caret keys', () => {
     const { element, press } = row();
-    element('d').focus();
+    const field = element('d') as HTMLInputElement;
+    field.value = 'abc';
+    field.focus();
+    field.setSelectionRange(2, 2);
     expect(press('ArrowLeft').defaultPrevented).toBe(false);
-    expect(document.activeElement).toBe(element('d'));
+    expect(document.activeElement).toBe(field);
+  });
+
+  it('moves on from a text field once its caret is at the edge', () => {
+    const { element, press } = row();
+    const field = element('d') as HTMLInputElement;
+    field.value = 'abc';
+    field.focus();
+    field.setSelectionRange(0, 0);
+    press('ArrowLeft');
+    expect(document.activeElement).toBe(element('b'));
+    field.focus();
+    field.setSelectionRange(3, 3);
+    press('ArrowRight');
+    expect(document.activeElement).toBe(element('a'));
   });
 
   it('moves with Up and Down in a vertical row, and leaves Left and Right alone', () => {
