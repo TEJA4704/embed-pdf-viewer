@@ -23,20 +23,8 @@ import type { WirePack, WorkerResponse } from '@embedpdf/engine-core/runtime';
 import { WorkerHost } from '@embedpdf/engine-services';
 import { createPdfRuntime } from '@embedpdf/engine-runtime';
 
+import { hostOptionsOf, type EngineMemoryOptions, type EnginePageColors } from '../engine-options';
 import type { WorkerRequest } from './protocol';
-
-/**
- * How much the engine keeps in its memory between jobs, so that the next job
- * on the same page is fast. Its WebAssembly memory grows to hold it and is
- * never given back while the worker lives, so on documents of thousands of
- * pages these set how large the worker gets.
- */
-export interface EngineMemoryOptions {
-  /** Bytes of parsed pages kept between jobs. Default: 384 MB; 0 keeps none. */
-  parsedPagesBytes?: number;
-  /** Bytes of decoded images kept between jobs that write nothing. Default: 128 MB; 0 keeps none. */
-  decodedImagesBytes?: number;
-}
 
 /** The first message every engine worker expects. */
 export interface EngineWorkerInit {
@@ -48,6 +36,8 @@ export interface EngineWorkerInit {
   wasmBinary?: ArrayBuffer;
   /** What the engine keeps in memory between jobs. Omitted = the defaults. */
   memory?: EngineMemoryOptions;
+  /** The colours pages are drawn in for the screen. Omitted = as they are. */
+  pageColors?: EnginePageColors;
 }
 
 /**
@@ -80,7 +70,7 @@ function boot(scope: DedicatedWorkerGlobalScope, init: EngineWorkerInit): void {
       (pack: WirePack<WorkerResponse>) => {
         scope.postMessage(pack.payload, pack.transfer as Transferable[]);
       },
-      hostMemoryOptions(init.memory),
+      hostOptionsOf(init),
     );
 
     scope.onmessage = (event: MessageEvent<WorkerRequest>) => {
@@ -91,21 +81,6 @@ function boot(scope: DedicatedWorkerGlobalScope, init: EngineWorkerInit): void {
   })().catch((err) => {
     scope.postMessage({ kind: 'init-error', error: describeBootError(err, init) });
   });
-}
-
-/** The engine host's options for what `memory` asks; a left-out one keeps the host's default. */
-export function hostMemoryOptions(memory: EngineMemoryOptions | undefined): {
-  parsedPageBudgetBytes?: number;
-  decodedImageBudgetBytes?: number;
-} {
-  return {
-    ...(memory?.parsedPagesBytes !== undefined
-      ? { parsedPageBudgetBytes: memory.parsedPagesBytes }
-      : {}),
-    ...(memory?.decodedImagesBytes !== undefined
-      ? { decodedImageBudgetBytes: memory.decodedImagesBytes }
-      : {}),
-  };
 }
 
 /**
