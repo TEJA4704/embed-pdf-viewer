@@ -1035,6 +1035,47 @@ export function createKernel(config: {
     return staged;
   }
 
+  /**
+   * A print picture turned clockwise by `rotation` degrees. Where the host has no canvas to
+   * turn it on (or the turn fails), the picture is given back as it was drawn.
+   */
+  async function turnedForPrint(blob: Blob, rotation: number): Promise<Blob> {
+    const host = globalThis as unknown as {
+      createImageBitmap?: (source: Blob) => Promise<{ width: number; height: number; close(): void }>;
+      OffscreenCanvas?: new (width: number, height: number) => {
+        width: number;
+        height: number;
+        getContext(kind: '2d'): {
+          translate(x: number, y: number): void;
+          rotate(angle: number): void;
+          drawImage(image: unknown, x: number, y: number): void;
+        } | null;
+        convertToBlob(options: { type: string }): Promise<Blob>;
+      };
+    };
+    if (!host.createImageBitmap || !host.OffscreenCanvas) return blob;
+    try {
+      const bitmap = await host.createImageBitmap(blob);
+      try {
+        const onItsSide = rotation % 180 !== 0;
+        const canvas = new host.OffscreenCanvas(
+          onItsSide ? bitmap.height : bitmap.width,
+          onItsSide ? bitmap.width : bitmap.height,
+        );
+        const context = canvas.getContext('2d');
+        if (!context) return blob;
+        context.translate(canvas.width / 2, canvas.height / 2);
+        context.rotate((rotation * Math.PI) / 180);
+        context.drawImage(bitmap, -bitmap.width / 2, -bitmap.height / 2);
+        return await canvas.convertToBlob({ type: 'image/png' });
+      } finally {
+        bitmap.close();
+      }
+    } catch {
+      return blob;
+    }
+  }
+
   /** A picture of each page, drawn by the print rules at `dpi`, staged with the printer. */
   async function stagePictures(
     job: PrintJob,
@@ -1056,7 +1097,18 @@ export function createKernel(config: {
         }),
       );
       const blob = await cancellable('documents', signal, image.blob());
-      sheets.push({ image: blob, widthPt: page.size.width, heightPt: page.size.height });
+      // The engine draws a print picture in page space, as the page is stored. A page that is
+      // turned (`/Rotate`, or turned in the viewer) prints as it is seen: its picture is turned
+      // too, and its sheet takes the turned size.
+      const picture = page.rotation
+        ? await cancellable('documents', signal, turnedForPrint(blob, page.rotation))
+        : blob;
+      const onItsSide = picture !== blob && page.rotation % 180 !== 0;
+      sheets.push({
+        image: picture,
+        widthPt: onItsSide ? page.size.height : page.size.width,
+        heightPt: onItsSide ? page.size.width : page.size.height,
+      });
       options.onProgress?.({ pagesRendered: sheets.length, pageCount: pages.length });
     }
     return activePrinter.stage(sheets, { name, ...(signal ? { signal } : {}) });
