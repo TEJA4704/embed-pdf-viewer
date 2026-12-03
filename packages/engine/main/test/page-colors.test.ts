@@ -39,6 +39,28 @@ const DOCUMENT = pdf({
   7: `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Rotate 90 ${RESOURCES} /Contents 4 0 R >>`,
 });
 
+// A page with a picture that is mostly see-through (a 4 x 4 red picture whose mask covers only
+// its top-left pixel: what a browser makes of a shadow or a hand-drawn border) at 20..100 x
+// 60..140, and an opaque red picture at 120..160 x 60..100.
+const SEE_THROUGH_DOCUMENT = pdf({
+  1: '<< /Type /Catalog /Pages 2 0 R >>',
+  2: '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+  3: '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /XObject << /Ghost 5 0 R /Im 7 0 R >> >> /Contents 4 0 R >>',
+  4: stream('', 'q 80 0 0 80 20 60 cm /Ghost Do Q\nq 40 0 0 40 120 60 cm /Im Do Q'),
+  5: stream(
+    '/Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 6 0 R',
+    '\xff\x00\x00'.repeat(16),
+  ),
+  6: stream(
+    '/Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 8',
+    '\xff' + '\x00'.repeat(15),
+  ),
+  7: stream(
+    '/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8',
+    '\xff\x00\x00',
+  ),
+});
+
 const BACKGROUND = [16, 24, 40] as const;
 const FOREGROUND = [220, 230, 240] as const;
 const RED = [255, 0, 0] as const;
@@ -76,6 +98,7 @@ const count = (raster: Raster, color: readonly number[], by = 0): number => {
 async function withDocument<T>(
   pageColors: { background: readonly number[]; foreground: readonly number[] } | undefined,
   run: (pages: { render: { raw(options?: object): Promise<Raster> } }[]) => Promise<T>,
+  bytes: Uint8Array = DOCUMENT,
 ): Promise<T> {
   const engine = createLocalEngine({
     runtime: { prefer: 'wasm' },
@@ -89,7 +112,7 @@ async function withDocument<T>(
       : {}),
   });
   try {
-    const doc = await engine.open({ kind: 'bytes', id: 'page-colors', bytes: DOCUMENT.slice() });
+    const doc = await engine.open({ kind: 'bytes', id: 'page-colors', bytes: bytes.slice() });
     const { pages } = await doc.pages.list();
     const result = await run(
       pages.map((page) => doc.page(page.ref) as unknown as { render: { raw(): Promise<Raster> } }),
@@ -178,6 +201,28 @@ describe('page colours', () => {
       expect(red).toBeLessThan(expected * 1.05);
       expect(count(raster, [255, 255, 255])).toBe(0);
     });
+  });
+
+  test('a picture that is mostly see-through takes the colours with the page under it', async () => {
+    await withDocument(
+      { background: BACKGROUND, foreground: FOREGROUND },
+      async ([page]) => {
+        const raster = await page!.render.raw({ viewport });
+        // Display space: the see-through picture is 20..100 x 60..140; its clear part (all but
+        // its top-left quarter of a quarter) shows the paper, now the background.
+        expect(pixelAt(raster, { x: 80, y: 120 })).toEqual([...BACKGROUND]);
+        expect(pixelAt(raster, { x: 50, y: 110 })).toEqual([...BACKGROUND]);
+        // Its one covered pixel is recoloured too: no red is left of it.
+        expect(near(pixelAt(raster, { x: 25, y: 65 }), RED)).toBe(false);
+        expect(count(raster, [255, 255, 255])).toBe(0);
+        // The opaque picture beside it is left as it is.
+        expect(near(pixelAt(raster, { x: 140, y: 120 }), RED)).toBe(true);
+        const red = count(raster, RED, 2);
+        expect(red).toBeGreaterThan(40 * 40 * SCALE * SCALE * 0.95);
+        expect(red).toBeLessThan(40 * 40 * SCALE * SCALE * 1.05);
+      },
+      SEE_THROUGH_DOCUMENT,
+    );
   });
 
   test('a print picture is the page as printed', async () => {

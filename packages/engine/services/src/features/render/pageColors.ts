@@ -10,7 +10,11 @@ import { F32_BYTES, I32_BYTES, MATRIXF_BYTES } from '../../runtime/memory/struct
  * from `foreground` (what black becomes) to `background` (what white
  * becomes), so text, lines and fills keep their contrast with each other.
  * The page's pictures (its image objects) are left exactly as they are: a
- * photograph in two colours is no longer the photograph.
+ * photograph in two colours is no longer the photograph. Except a picture
+ * that is mostly see-through: that is drawn over the page, not a photograph
+ * (a shadow, a hand-drawn border, a soft edge, which a PDF maker such as a
+ * browser turns into a picture when it cannot write it as lines), and the
+ * page under it, with its words, takes the reader's colours like the rest.
  *
  * It is done on the picture's pixels, after PDFium has drawn them, in the
  * thread that drew them: nothing in the PDF is changed, and a print picture
@@ -37,6 +41,18 @@ const MAX_OBJECTS = 250_000;
  * a box this many times its size, so a corner is known to a 32nd of a point.
  */
 const DEVICE_UNITS_PER_POINT = 32;
+/** PDFium's bitmap with an alpha channel (blue, green, red, alpha). */
+const FPDF_BITMAP_BGRA = 4;
+/**
+ * A picture up to this many square points is looked at pixel by pixel (drawn
+ * by PDFium at one pixel a point, its mask applied) to see whether it is
+ * mostly see-through. A larger one is a photograph or a scan of the page: kept.
+ */
+const MAX_LOOK_AREA = 4_000_000;
+/** Pixels read at most from one picture, spread evenly over it. */
+const MAX_SAMPLES = 65_536;
+/** An alpha below this counts as see-through. */
+const SEE_THROUGH_ALPHA = 128;
 
 type Matrix = readonly [number, number, number, number, number, number];
 const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
@@ -73,6 +89,7 @@ export function picturesOf(
   owner: object,
   pageObjectNumber: number,
   pagePtr: Ptr,
+  docPtr: Ptr | null = null,
 ): readonly PictureQuad[] {
   const { fn } = runtime;
   const objectCount = fn.FPDFPage_CountObjects(pagePtr);
@@ -80,7 +97,7 @@ export function picturesOf(
   if (!pages) cache.set(owner, (pages = new Map()));
   const known = pages.get(pageObjectNumber);
   if (known && known.pagePtr === pagePtr && known.objectCount === objectCount) return known.quads;
-  const quads = readPictures(runtime, pagePtr, objectCount);
+  const quads = readPictures(runtime, pagePtr, objectCount, docPtr);
   pages.set(pageObjectNumber, { pagePtr, objectCount, quads });
   return quads;
 }
@@ -89,6 +106,7 @@ function readPictures(
   runtime: PdfRuntimeModule,
   pagePtr: Ptr,
   objectCount: number,
+  docPtr: Ptr | null,
 ): readonly PictureQuad[] {
   const { fn, mem } = runtime;
   const quads: PictureQuad[] = [];
@@ -138,12 +156,47 @@ function readPictures(
         }
         return quad as unknown as PictureQuad;
       };
+      /**
+       * Whether a picture is mostly see-through: drawn by PDFium with its mask, at one pixel a
+       * point, and more than half of its pixels (spread evenly) less than half covered. When
+       * that cannot be told (no document, too large, no alpha), it is kept as a photograph.
+       */
+      const seeThrough = (objectPtr: Ptr): boolean => {
+        if (!docPtr) return false;
+        if (!fn.FPDFPageObj_GetBounds(objectPtr, leftPtr, bottomPtr, rightPtr, topPtr)) return false;
+        const area =
+          Math.abs(Number(mem.peek(rightPtr, 'f32')) - Number(mem.peek(leftPtr, 'f32'))) *
+          Math.abs(Number(mem.peek(topPtr, 'f32')) - Number(mem.peek(bottomPtr, 'f32')));
+        if (!(area > 0 && area <= MAX_LOOK_AREA)) return false;
+        const bitmap = fn.FPDFImageObj_GetRenderedBitmap(docPtr, pagePtr, objectPtr);
+        if (!bitmap) return false;
+        try {
+          if (fn.FPDFBitmap_GetFormat(bitmap) !== FPDF_BITMAP_BGRA) return false;
+          const w = fn.FPDFBitmap_GetWidth(bitmap);
+          const h = fn.FPDFBitmap_GetHeight(bitmap);
+          const stride = fn.FPDFBitmap_GetStride(bitmap);
+          if (!(w > 0 && h > 0 && stride >= w * 4) || w * h > MAX_LOOK_AREA * 4) return false;
+          const pixels = mem.readBytes(fn.FPDFBitmap_GetBuffer(bitmap), stride * h);
+          const step = Math.max(1, Math.ceil(Math.sqrt((w * h) / MAX_SAMPLES)));
+          let clear = 0;
+          let total = 0;
+          for (let y = 0; y < h; y += step) {
+            for (let x = 0; x < w; x += step) {
+              total++;
+              if (pixels[y * stride + x * 4 + 3]! < SEE_THROUGH_ALPHA) clear++;
+            }
+          }
+          return total > 0 && clear * 2 > total;
+        } finally {
+          fn.FPDFBitmap_Destroy(bitmap);
+        }
+      };
       const visit = (objectPtr: Ptr, toPage: Matrix, depth: number): void => {
         if (!objectPtr || seen++ >= MAX_OBJECTS) return;
         const type = fn.FPDFPageObj_GetType(objectPtr);
         if (type === FPDF_PAGEOBJ_IMAGE) {
           const quad = quadOf(objectPtr, toPage);
-          if (quad) quads.push(quad);
+          if (quad && !seeThrough(objectPtr)) quads.push(quad);
           return;
         }
         if (type !== FPDF_PAGEOBJ_FORM || depth >= MAX_FORM_DEPTH) return;

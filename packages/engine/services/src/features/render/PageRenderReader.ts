@@ -118,14 +118,15 @@ export class PageRenderReader {
           `failed to render page object ${pageObjectNumber}`,
         );
       }
-      // In the reader's colours, the page's pictures left as they are. A print picture is the
-      // page as printed, and a transparent one is laid over something else: neither is touched.
+      // In the reader's colours, the page's pictures left as they are (not the mostly
+      // see-through ones: those are drawn over the page). A print picture is the page as
+      // printed, and a transparent one is laid over something else: neither is touched.
       if (this.colors && !print && options.background !== 'transparent') {
         recolorRaster(
           raster,
           this.colors,
           rasterMatrix(target, page, rotation, raster.width, raster.height),
-          picturesOf(this.runtime, this.session, pageObjectNumber, pagePtr),
+          picturesOf(this.runtime, this.session, pageObjectNumber, pagePtr, this.session.requireDocPtr()),
         );
       }
       return { raster, area: target };
