@@ -98,3 +98,43 @@ describe('attachSelectionHandle', () => {
     expect(harness.listeners.size).toBe(0);
   });
 });
+
+describe('attachSelectionHandle — a multi-click goes through to the text (Lampnote)', () => {
+  it('the second press of a double click, or the third of a triple, is not taken by the handle', () => {
+    // The window's own press watcher: installed at the first attach while a window exists.
+    let windowDown: ((event: unknown) => void) | null = null;
+    const g = globalThis as unknown as { window?: unknown };
+    const had = 'window' in g;
+    const before = g.window;
+    g.window = {
+      addEventListener: (type: string, fn: (event: unknown) => void) => {
+        if (type === 'pointerdown') windowDown = fn;
+      },
+    };
+    try {
+      const session = createSession();
+      const harness = createHarness(() => ({ base: { x: 0, y: 0 }, session }));
+      expect(windowDown).not.toBeNull();
+      const press = (t: number, x: number, extra: Record<string, unknown> = {}) => {
+        const down = { pointerId: 1, pointerType: 'mouse', timeStamp: t, clientX: x, clientY: 50, preventDefault: vi.fn(), stopPropagation: vi.fn(), ...extra };
+        windowDown!(down); // the window sees every press first (capture)
+        harness.listeners.get('pointerdown')!(down);
+        return down;
+      };
+      const first = press(1000, 100); // a press on its own: the handle's
+      expect(harness.arm).toHaveBeenCalledTimes(1);
+      expect(first.stopPropagation).toHaveBeenCalled();
+      harness.fire('pointerup', { pointerId: 1, clientX: 100, clientY: 50 });
+      const quick = press(1250, 102); // 250 ms later, 2 px away: a multi-click
+      expect(harness.arm).toHaveBeenCalledTimes(1);
+      expect(quick.stopPropagation).not.toHaveBeenCalled();
+      const late = press(2000, 102); // long after: the handle's again
+      expect(harness.arm).toHaveBeenCalledTimes(2);
+      expect(late.stopPropagation).toHaveBeenCalled();
+    } finally {
+      if (had) g.window = before;
+      else delete g.window;
+    }
+  });
+});
+

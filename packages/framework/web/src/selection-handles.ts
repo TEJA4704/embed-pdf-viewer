@@ -37,6 +37,37 @@ export interface AttachSelectionHandleOptions {
   arm(): { base: SurfacePoint; session: SelectionHandleSession } | null;
 }
 
+/**
+ * The mouse or pen press before the one being handled, anywhere in the window
+ * (Lampnote). A handle appears at the edge of a word a double click selects,
+ * under the pointer, and its grab padding then took the third click of a
+ * triple click: the line was never selected. A press that follows another
+ * within a click's time and distance is a multi-click on the text, so the
+ * handle lets it through to the stage.
+ */
+let lastPress = { t: -Infinity, x: 0, y: 0 };
+let pressBefore = lastPress;
+let watchingPresses = false;
+const MULTI_CLICK_MS = 400;
+const MULTI_CLICK_PX = 6;
+function watchPresses(): void {
+  if (watchingPresses || typeof window === 'undefined') return;
+  watchingPresses = true;
+  window.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (event.pointerType === 'touch') return;
+      pressBefore = lastPress;
+      lastPress = { t: event.timeStamp, x: event.clientX, y: event.clientY };
+    },
+    true,
+  );
+}
+const isMultiClick = (event: PointerEvent): boolean =>
+  event.pointerType !== 'touch' &&
+  event.timeStamp - pressBefore.t <= MULTI_CLICK_MS &&
+  Math.hypot(event.clientX - pressBefore.x, event.clientY - pressBefore.y) <= MULTI_CLICK_PX;
+
 /** Bind one handle element. Returns the detach fn. */
 export function attachSelectionHandle(
   element: HTMLElement,
@@ -64,8 +95,10 @@ export function attachSelectionHandle(
     active = null;
     session.end();
   };
+  watchPresses();
   const onDown = (event: PointerEvent) => {
     if (active) return;
+    if (isMultiClick(event)) return; // the next click of a double or triple click: the text's (Lampnote)
     const armed = options.arm();
     if (!armed) return;
     event.preventDefault();
