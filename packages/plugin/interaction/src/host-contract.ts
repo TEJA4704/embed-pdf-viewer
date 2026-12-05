@@ -62,6 +62,12 @@ export interface PointerSample {
   source?: string;
   /** Project this event onto a specific page's frame, unclamped; null when the source cannot. */
   project?(page: PageRef): Point | null;
+  /**
+   * Off every page (over a gap, beside the pages, past the viewport's edge):
+   * the page nearest the pointer, with the point projected onto it unclamped.
+   * Absent over a page, and from sources that cannot say (Lampnote).
+   */
+  nearPage?: { ref: PageRef; point: Point };
 }
 
 /**
@@ -85,6 +91,12 @@ export interface InteractionHandler {
   onHover?(sample: PointerSample): void;
   /** Touch consent, second rung: a pure read asked before a touch contact is classified. */
   claimsTouch?(sample: PointerSample): boolean;
+  /**
+   * While this handler owns a gesture: whether the pointer near or past the
+   * viewport's edge should scroll the view, as a drag that selects text does
+   * in any editor. Asked on every frame of the drag (Lampnote).
+   */
+  edgeScroll?(): boolean;
 }
 
 /**
@@ -104,6 +116,8 @@ export interface InteractionHostCapability extends InteractionCapability {
   dispatchPointer(sample: PointerSample): void;
   /** Touch-arbitration pre-flight: would any eligible handler claim this contact. Pure. */
   wouldClaimTouch(sample: PointerSample): boolean;
+  /** Whether the gesture under way asks the view to scroll at the viewport's edge (see {@link InteractionHandler.edgeScroll}). */
+  wantsEdgeScroll(): boolean;
   /** Register a pointer handler; `source` scopes it to one lens. */
   registerHandler(handler: InteractionHandler, options?: { source?: string }): Unsubscribe;
   /** Push or clear a cursor claim on the priority stack (hover feedback). */

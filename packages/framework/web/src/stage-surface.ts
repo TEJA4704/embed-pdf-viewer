@@ -47,6 +47,8 @@ export interface StageSurfaceHost extends StageGestureHost {
   } | null;
   /** Viewport point → a specific page's page space, unclamped (frame-stable projection). */
   viewportToPage(page: PageRef, screen: SurfacePoint): SurfacePoint | null;
+  /** Viewport point → the nearest page on screen and the point on it, unclamped (Lampnote). */
+  getNearestPageAt?(screen: SurfacePoint): { ref: PageRef; point: SurfacePoint } | null;
 }
 
 /**
@@ -66,6 +68,8 @@ export interface StageSurfaceSample {
     zoom?: number;
   };
   project: (page: PageRef) => SurfacePoint | null;
+  /** Off every page: the nearest page on screen and the point on it, unclamped (Lampnote). */
+  nearPage?: { ref: PageRef; point: SurfacePoint };
   modifiers: { shift: boolean; alt: boolean; ctrl: boolean; meta: boolean };
   clickCount: number;
   pointerType: 'mouse' | 'pen' | 'touch';
@@ -78,6 +82,8 @@ export interface StageSurfaceHub {
   dispatchPointer(sample: StageSurfaceSample): void;
   getActiveTool(): { touch?: 'draw' | 'tap' };
   wouldClaimTouch(sample: StageSurfaceSample): boolean;
+  /** Whether the gesture under way asks the view to scroll at the viewport's edge (Lampnote). */
+  wantsEdgeScroll?(): boolean;
 }
 
 export interface StageSurfaceOptions {
@@ -92,6 +98,14 @@ export interface StageSurfaceOptions {
   /** Override the wheel → zoom-factor classifier (defaults to `./wheel`). */
   wheelZoomFactor?: (sample: StageWheelSample) => number;
 }
+
+/** Edge scroll: the band inside the viewport's edge where it starts, in px. */
+const EDGE_BAND_PX = 28;
+/** Edge scroll speeds, in viewport px a second: at the band's inner line, and the most. */
+const EDGE_MIN_SPEED = 120;
+const EDGE_MAX_SPEED = 2400;
+/** How much faster it goes for each px deeper into the band or past the edge. */
+const EDGE_SPEED_PER_PX = 18;
 
 /** Attach the full surface binding. Returns the detach fn. */
 export function createStageSurface(
@@ -152,10 +166,15 @@ export function createStageSurface(
   ): StageSurfaceSample => {
     const rect = element.getBoundingClientRect();
     const viewport = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    const page = stage.getPageAt(viewport) ?? undefined;
+    // Off every page during a drag: the nearest page, so a gesture that tracks
+    // the pointer (a text selection) can follow it over a gap or past the edge.
+    const nearPage = !page && phase === 'move' ? stage.getNearestPageAt?.(viewport) : undefined;
     return {
       phase,
       viewport,
-      page: stage.getPageAt(viewport) ?? undefined,
+      page,
+      ...(nearPage ? { nearPage } : {}),
       // Page-anchored gestures (annotation move/resize) track the origin
       // page's frame through this even when the cursor is off that page.
       project: (page) => stage.viewportToPage(page, viewport),
@@ -179,12 +198,93 @@ export function createStageSurface(
   ) => {
     hub?.dispatchPointer(sampleOf(phase, event, clickCount, gesture));
   };
+  // Edge scroll (Lampnote): while the gesture under way asks for it (a drag
+  // that selects text), the pointer near the viewport's edge, or past it,
+  // scrolls the view, faster the further out it is, as in any editor. Each
+  // frame that scrolls hands the hub the last pointer event again, so the
+  // gesture follows the content moving under a pointer held still.
+  let edgeEvent: PointerEvent | null = null;
+  let edgeFrame = 0;
+  let edgeLast = 0;
+  const stopEdgeScroll = () => {
+    edgeEvent = null;
+    if (edgeFrame) cancelAnimationFrame(edgeFrame);
+    edgeFrame = 0;
+    edgeLast = 0;
+  };
+  /** Viewport px a second along one axis: 0 inside the band, negative towards the start. */
+  const edgeSpeed = (at: number, size: number): number => {
+    const band = Math.min(EDGE_BAND_PX, size / 4);
+    const depth = at < band ? band - at : at > size - band ? at - (size - band) : 0;
+    if (depth <= 0) return 0;
+    const speed = Math.min(EDGE_MAX_SPEED, EDGE_MIN_SPEED + depth * EDGE_SPEED_PER_PX);
+    return at < band ? -speed : speed;
+  };
+  const edgeTick = (now: number) => {
+    edgeFrame = 0;
+    const event = edgeEvent;
+    if (!event || !hub?.wantsEdgeScroll?.()) {
+      edgeLast = 0;
+      return;
+    }
+    const rect = element.getBoundingClientRect();
+    const vx = edgeSpeed(event.clientX - rect.left, rect.width);
+    const vy = edgeSpeed(event.clientY - rect.top, rect.height);
+    if (vx === 0 && vy === 0) {
+      edgeLast = 0; // out of the bands: the next move starts it again
+      return;
+    }
+    const dt = edgeLast ? Math.min(50, now - edgeLast) : 16;
+    edgeLast = now;
+    stage.panBy((-vx * dt) / 1000, (-vy * dt) / 1000);
+    forward('move', event);
+    edgeFrame = requestAnimationFrame(edgeTick);
+  };
+  const edgeMove = (event: PointerEvent) => {
+    edgeEvent = event;
+    if (!edgeFrame && hub?.wantsEdgeScroll?.()) edgeFrame = requestAnimationFrame(edgeTick);
+  };
+  // The wheel turned during such a drag scrolls the view (smoothly, over a
+  // few frames): the gesture follows the content under the pointer the same way.
+  let followUntil = 0;
+  let followFrame = 0;
+  const follow = () => {
+    followFrame = 0;
+    if (!edgeEvent || !hub?.wantsEdgeScroll?.()) return;
+    forward('move', edgeEvent);
+    if (performance.now() < followUntil) followFrame = requestAnimationFrame(follow);
+  };
+  const followWheel = () => {
+    if (!edgeEvent || !hub?.wantsEdgeScroll?.()) return;
+    followUntil = performance.now() + 450;
+    if (!followFrame) followFrame = requestAnimationFrame(follow);
+  };
+  element.addEventListener('wheel', followWheel, { passive: true });
+  cleanups.push(() => {
+    element.removeEventListener('wheel', followWheel);
+    if (followFrame) cancelAnimationFrame(followFrame);
+    followFrame = 0;
+  });
+  cleanups.push(stopEdgeScroll);
+
   const sink: StageGestureSink | null = hub
     ? {
-        down: (event, clickCount) => forward('down', event, clickCount),
-        move: (event) => forward('move', event),
-        up: (event) => forward('up', event),
-        cancel: (event) => forward('cancel', event),
+        down: (event, clickCount) => {
+          stopEdgeScroll();
+          forward('down', event, clickCount);
+        },
+        move: (event) => {
+          forward('move', event);
+          edgeMove(event);
+        },
+        up: (event) => {
+          stopEdgeScroll();
+          forward('up', event);
+        },
+        cancel: (event) => {
+          stopEdgeScroll();
+          forward('cancel', event);
+        },
         hover: (event) => forward('move', event), // no owner → the hub routes to onHover
         // Touch long-press = a word-select down (clickCount 2 keeps the
         // word-selection contract; the `gesture` marker is the honest

@@ -31,6 +31,18 @@ export interface PageReading {
   readonly boxes: Float64Array;
   /** The average height of a character with a box. */
   readonly avgHeight: number;
+  /** The page's lines (decoration left out), in the order they were drawn. */
+  readonly lines: readonly ReadingLine[];
+}
+
+/** A line of the page: its characters (`start` to `end`, as drawn) and its box in page space. */
+export interface ReadingLine {
+  readonly start: number;
+  readonly end: number;
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
 }
 
 interface Piece {
@@ -194,42 +206,80 @@ function buildReading(layout: TextLayout): PageReading {
     at[p] = i;
     pos[i] = p++;
   }
-  return { pos, at, decor, readable, boxes, avgHeight };
+  const lines: ReadingLine[] = pieces
+    .filter((piece) => !Number.isNaN(piece.left))
+    .map(({ start, end, left, top, right, bottom }) => ({ start, end, left, top, right, bottom }));
+  return { pos, at, decor, readable, boxes, avgHeight, lines };
+}
+
+/** Whether line `b` stands above line `a` in the same column (above it, and overlapping it from side to side). */
+function standsAbove(b: Piece, a: Piece): boolean {
+  if (Number.isNaN(a.left) || Number.isNaN(b.left)) return false;
+  const tol = 0.25 * Math.min(a.bottom - a.top, b.bottom - b.top);
+  if (!(b.bottom <= a.top + tol && b.top < a.top)) return false;
+  return Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5;
 }
 
 /**
- * A line goes after every line above it that it overlaps from side to side;
- * among the lines free to go next, the one drawn first goes.
+ * The lines in reading order: a line goes after every line above it that it
+ * overlaps from side to side.
+ *
+ * Which of the lines free to go comes next is settled by the drawn order with
+ * the lines drawn out of place put back first: each line, as it was drawn, is
+ * put after the last line above it and before the first line after that which
+ * stands below it. A box drawn after everything else (a browser draws a
+ * bordered note last) so lands where it stands on the page, as one block, and
+ * the rest keep their order: a table stays row by row. (Taking the drawn order
+ * itself as the tie-break let a table's right-hand cells, free once the box's
+ * wide lines had gone, jump ahead of the box's last, narrower line: a drag from
+ * the box into the table then took only the columns at the pointer's side.)
  */
 function orderPieces(pieces: Piece[]): number[] {
   const m = pieces.length;
   const drawn = pieces.map((_, k) => k);
   if (m < 2 || m > MAX_PIECES) return drawn;
+
+  // ── the drawn order, with lines drawn out of place put back ──
+  const placed: number[] = [];
+  for (let k = 0; k < m; k++) {
+    const P = pieces[k];
+    if (Number.isNaN(P.left)) {
+      // A line of characters without a box: it stays after the line drawn before it.
+      const before = k > 0 ? placed.indexOf(k - 1) : -1;
+      placed.splice(before + 1, 0, k);
+      continue;
+    }
+    let lo = 0;
+    for (let i = 0; i < placed.length; i++) if (standsAbove(pieces[placed[i]], P)) lo = i + 1;
+    let at = placed.length;
+    for (let i = lo; i < placed.length; i++) {
+      if (standsAbove(P, pieces[placed[i]])) {
+        at = i;
+        break;
+      }
+    }
+    placed.splice(at, 0, k);
+  }
+  const rank = new Int32Array(m);
+  placed.forEach((k, i) => (rank[k] = i));
+
+  // ── every line after the lines above it (Kahn's ordering), ties by that rank ──
   const after: number[][] = pieces.map(() => []);
   const waiting = new Int32Array(m);
   for (let a = 0; a < m; a++) {
-    const A = pieces[a];
-    if (Number.isNaN(A.left)) continue;
     for (let b = 0; b < m; b++) {
-      if (a === b) continue;
-      const B = pieces[b];
-      if (Number.isNaN(B.left)) continue;
-      const tol = 0.25 * Math.min(A.bottom - A.top, B.bottom - B.top);
-      const above = B.bottom <= A.top + tol && B.top < A.top;
-      if (!above) continue;
-      const across = Math.min(A.right, B.right) - Math.max(A.left, B.left);
-      if (across <= 0.5) continue;
+      if (a === b || !standsAbove(pieces[b], pieces[a])) continue;
       after[b].push(a); // B before A
       waiting[a]++;
     }
   }
-  // Kahn's ordering; the earliest drawn among those free goes next.
   const done = new Uint8Array(m);
   const out: number[] = [];
   let from = 0;
   while (out.length < m) {
     let next = -1;
-    for (let k = from; k < m; k++) {
+    for (let i = from; i < m; i++) {
+      const k = placed[i];
       if (!done[k] && waiting[k] === 0) {
         next = k;
         break;
@@ -242,7 +292,7 @@ function orderPieces(pieces: Piece[]): number[] {
     done[next] = 1;
     out.push(next);
     for (const a of after[next]) waiting[a]--;
-    while (from < m && done[from]) from++;
+    while (from < m && done[placed[from]]) from++;
   }
   return out;
 }
@@ -273,6 +323,53 @@ export function readableCharAt(r: PageReading, point: { x: number; y: number }):
     }
   }
   return best >= 0 ? best : null;
+}
+
+/**
+ * Where a drag that has left the text stands in it, as a text editor takes
+ * it: above all the page's text, its start ('before'); below it, its end
+ * ('after'); otherwise the character nearest from side to side in the line at
+ * that height (the nearest line when the point is between lines). So a
+ * pointer in a margin, in the gap between two lines or beside a table still
+ * moves the selection, instead of leaving it where it last touched a letter.
+ * Null when the page has no text.
+ */
+export function caretAt(r: PageReading, point: { x: number; y: number }): number | 'before' | 'after' | null {
+  const lines = r.lines;
+  if (lines.length === 0 || r.readable === 0) return null;
+  let top = Infinity;
+  let bottom = -Infinity;
+  for (const line of lines) {
+    top = Math.min(top, line.top);
+    bottom = Math.max(bottom, line.bottom);
+  }
+  if (point.y < top) return 'before';
+  if (point.y > bottom) return 'after';
+  let best = lines[0];
+  let bestDy = Infinity;
+  let bestDx = Infinity;
+  for (const line of lines) {
+    const dy = point.y < line.top ? line.top - point.y : point.y > line.bottom ? point.y - line.bottom : 0;
+    const dx = point.x < line.left ? line.left - point.x : point.x > line.right ? point.x - line.right : 0;
+    if (dy < bestDy - 0.01 || (Math.abs(dy - bestDy) <= 0.01 && dx < bestDx)) {
+      best = line;
+      bestDy = dy;
+      bestDx = dx;
+    }
+  }
+  let char = -1;
+  let charDx = Infinity;
+  for (let i = best.start; i <= best.end; i++) {
+    const left = r.boxes[i * 4];
+    if (Number.isNaN(left) || r.decor[i]) continue;
+    const right = r.boxes[i * 4 + 2];
+    const dx = point.x < left ? left - point.x : point.x > right ? point.x - right : 0;
+    if (dx < charDx || (dx === charDx && point.x > right)) {
+      char = i;
+      charDx = dx;
+    }
+  }
+  return char >= 0 ? char : best.start;
 }
 
 /**

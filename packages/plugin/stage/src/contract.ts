@@ -679,6 +679,12 @@ export interface StageCapability {
     zoom: number;
   } | null;
   /**
+   * The page on screen nearest a viewport point (the one under it, else the
+   * closest box), with the point projected onto it unclamped; null when no
+   * page is on screen. For a drag that leaves the pages (Lampnote).
+   */
+  getNearestPageAt(point: ViewportPoint): { ref: PageRef; point: Point } | null;
+  /**
    * Project a viewport point onto one page (its ref or its index), unclamped;
    * null when the page is not on screen or not in the document.
    */

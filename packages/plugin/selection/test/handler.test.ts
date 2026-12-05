@@ -101,3 +101,47 @@ describe('text-select handler — haptic trigger', () => {
     expect(calls).toContain('word');
   });
 });
+
+describe('text-select handler — dragging off the text, and Shift+click (Lampnote)', () => {
+  const move = (over: Partial<PointerSample>): PointerSample => ({
+    phase: 'move',
+    viewport: { x: 60, y: 60 },
+    modifiers: { shift: false, alt: false, ctrl: false, meta: false },
+    ...over,
+  });
+
+  it('a drag that leaves the pages follows the nearest page, and asks the view to scroll at the edge', () => {
+    const { selection } = makeSelection(true);
+    const extendTo = vi.fn();
+    (selection as unknown as { extendTo: typeof extendTo }).extendTo = extendTo;
+    const handler = createTextSelectHandler(selection, interaction);
+    expect(handler.edgeScroll?.()).toBe(false);
+    handler.onPointerDown(down());
+    expect(handler.edgeScroll?.()).toBe(false); // a press is not yet a drag
+    const near = { ref: toPageRef(2), point: { x: 50, y: -12 } };
+    handler.onPointerMove?.(move({ page: undefined, nearPage: near }));
+    expect(extendTo).toHaveBeenCalledWith(near.ref, near.point);
+    expect(handler.edgeScroll?.()).toBe(true);
+    handler.onPointerUp?.(move({ phase: 'up' }));
+    expect(handler.edgeScroll?.()).toBe(false);
+  });
+
+  it('Shift+click on text extends the standing selection instead of clearing it', () => {
+    const { selection, calls } = makeSelection(true);
+    (selection as unknown as { hasSelection: () => boolean }).hasSelection = () => true;
+    const handler = createTextSelectHandler(selection, interaction);
+    const shift = { shift: true, alt: false, ctrl: false, meta: false };
+    expect(handler.onPointerDown(down({ modifiers: shift }))).toBe(true);
+    expect(calls).toEqual(['begin', 'extend']);
+    handler.onPointerMove?.(move({ page: { ref: toPageRef(1), point: { x: 120, y: 260 } } }));
+    expect(calls).toEqual(['begin', 'extend', 'extend']); // the drag goes on moving the end
+  });
+
+  it('Shift+click with nothing selected starts over, as a click does', () => {
+    const { selection, calls } = makeSelection(true);
+    (selection as unknown as { hasSelection: () => boolean }).hasSelection = () => false;
+    const handler = createTextSelectHandler(selection, interaction);
+    handler.onPointerDown(down({ modifiers: { shift: true, alt: false, ctrl: false, meta: false } }));
+    expect(calls).toEqual(['begin', 'clear']);
+  });
+});

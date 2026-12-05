@@ -24,6 +24,10 @@ export interface TextSelectHandlerOptions {
  *  - single-click + drag → caret selection from the anchor (extends across pages)
  *  - double-click        → select the word
  *  - triple-click        → select the visual line
+ *  - shift-click on text → extend the standing selection to the point (Lampnote)
+ *  - drag off the text   → the nearest place in it: a margin, a gap, another
+ *                          page; near or past the viewport's edge the view
+ *                          scrolls (Lampnote)
  *  - down off-text       → deselect, and don't capture (so it can't block)
  *  - hover               → I-beam only when over text, else the pointer cursor
  */
@@ -70,6 +74,15 @@ export function createTextSelectHandler(
         if (selected && sample.gesture === 'long-press') feedback?.selection();
         return true;
       }
+      // Shift+click on text with a selection standing: the selection grows (or
+      // shrinks) to the point, from its own start, and a drag from there goes
+      // on moving its end, as in any editor (Lampnote).
+      if (sample.modifiers.shift && selection.hasSelection() && selection.isOverText(page, point)) {
+        selection.extendTo(page, point);
+        anchor = { page, point, viewportX: sample.viewport.x, viewportY: sample.viewport.y };
+        dragging = true;
+        return true;
+      }
       // Single click: clear immediately (clicking deselects), then record an
       // anchor only if over text, but begin no selection until the drag
       // threshold is met.
@@ -81,8 +94,14 @@ export function createTextSelectHandler(
       anchor = { page, point, viewportX: sample.viewport.x, viewportY: sample.viewport.y };
       return true;
     },
+    // A drag that selects scrolls the view when the pointer nears or passes
+    // the viewport's edge, so it can go on into pages out of sight (Lampnote).
+    edgeScroll: () => dragging,
     onPointerMove: (sample) => {
-      if (!sample.page || !anchor) return;
+      // Off every page (a gap between pages, past the viewport's edge): the
+      // nearest page, so the selection follows the pointer there too (Lampnote).
+      const at = sample.page ?? sample.nearPage;
+      if (!at || !anchor) return;
       if (!dragging) {
         const travelled = Math.hypot(
           sample.viewport.x - anchor.viewportX,
@@ -94,7 +113,7 @@ export function createTextSelectHandler(
         dragging = true;
         selection.beginGestureAt(anchor.page, anchor.point); // open the selection at the anchor
       }
-      selection.extendTo(sample.page.ref, sample.page.point);
+      selection.extendTo(at.ref, at.point);
     },
     onPointerUp: () => {
       anchor = null;

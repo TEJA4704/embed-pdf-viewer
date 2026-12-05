@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TextLayout } from '@embedpdf/engine-core/runtime';
-import { readableCharAt, readingOf, readingRanges } from '../src/reading';
+import { caretAt, readableCharAt, readingOf, readingRanges } from '../src/reading';
 
 /** An upright run of `text` at (x, y) in page space, 10 points high, 6 wide a letter. */
 function line(start: number, text: string, x: number, y: number) {
@@ -92,6 +92,64 @@ describe('reading order (Lampnote)', () => {
     const order = readText(layout, texts);
     expect(order.includes('UP')).toBe(true);
     expect(order.includes('body')).toBe(true);
+  });
+
+  it('a box drawn last, its last line narrow, goes before a table under it, and the table stays row by row', () => {
+    // As a browser prints a page: the text above, a heading, a table row by
+    // row, and last the bordered box between the text and the heading, whose
+    // last line is short (it does not reach the table's right-hand cells).
+    const parts: Array<[string, number, number]> = [
+      ['above', 10, 10],
+      ['Heading', 10, 130],
+      ['#', 10, 150],
+      ['Name', 40, 150],
+      ['Code', 200, 150],
+      ['Page', 260, 150],
+      ['1', 10, 170],
+      ['Two Sum', 40, 170],
+      ['#1', 200, 170],
+      ['149', 260, 170],
+      ['From my notebook', 14, 40],
+      ['Before any clever idea ask: would a dict', 20, 60],
+      ['Say the key out loud: what am I looking', 20, 80],
+      ['Most bugs', 20, 100],
+    ];
+    let start = 0;
+    const runs = parts.map(([text, x, y]) => {
+      const run = line(start, text, x, y);
+      start += text.length;
+      return run;
+    });
+    const texts = parts.map(([text]) => text);
+    expect(readText(layoutOf(runs), texts)).toBe(
+      'above' +
+        'From my notebook' +
+        'Before any clever idea ask: would a dict' +
+        'Say the key out loud: what am I looking' +
+        'Most bugs' +
+        'Heading' +
+        '#NameCodePage' +
+        '1Two Sum#1149',
+    );
+  });
+
+  it('finds where a drag off the letters stands: margins, gaps between lines, past the text', () => {
+    const texts = ['first line', 'second line', 'L', 'R'];
+    const layout = layoutOf([
+      line(0, 'first line', 10, 10), // characters 0 to 9, x 10 to 70
+      line(10, 'second line', 10, 30), // 10 to 20
+      line(21, 'L', 10, 60), // a table row: two cells far apart
+      line(22, 'R', 200, 60),
+    ]);
+    const r = readingOf(layout);
+    expect(readText(layout, texts)).toBe('first linesecond lineLR');
+    expect(caretAt(r, { x: 30, y: 2 })).toBe('before'); // above all the text
+    expect(caretAt(r, { x: 30, y: 90 })).toBe('after'); // below it
+    expect(caretAt(r, { x: 300, y: 14 })).toBe(9); // right of the first line: its last letter
+    expect(caretAt(r, { x: 0, y: 34 })).toBe(10); // left of the second: its first
+    expect(caretAt(r, { x: 43, y: 28 })).toBe(15); // nearer the second line than the first
+    expect(caretAt(r, { x: 150, y: 64 })).toBe(22); // between the cells, nearer the right one
+    expect(caretAt(layoutOf([]) && readingOf(layoutOf([])), { x: 1, y: 1 })).toBe(null); // no text
   });
 
   it('a line with a lower comma stays one line', () => {

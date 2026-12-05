@@ -282,6 +282,24 @@ export function createPageReads(
         }
         return null;
       },
+      getNearestPageAt: (point) => {
+        let best: VisiblePage | null = null;
+        let bestDistance = Infinity;
+        for (const page of visiblePages()) {
+          const dx = Math.max(page.screenX - point.x, 0, point.x - (page.screenX + page.transform.viewWidth));
+          const dy = Math.max(page.screenY - point.y, 0, point.y - (page.screenY + page.transform.viewHeight));
+          const distance = Math.hypot(dx, dy);
+          if (distance < bestDistance) {
+            best = page;
+            bestDistance = distance;
+          }
+        }
+        if (!best) return null;
+        return {
+          ref: best.ref,
+          point: best.transform.viewToPage({ x: point.x - best.screenX, y: point.y - best.screenY }),
+        };
+      },
       viewportToPage: (page, point) => {
         // `getPageAt` without the containment check: project onto one page's
         // plane, valid outside its bounds, through the same inverse transform.

@@ -168,6 +168,7 @@ export class EpdfStageRef {
   readonly matchesRule = this.binding.method('matchesRule');
 
   readonly getPageAt = this.binding.method('getPageAt');
+  readonly getNearestPageAt = this.binding.method('getNearestPageAt');
   readonly viewportToPage = this.binding.method('viewportToPage');
   readonly pageToViewport = this.binding.method('pageToViewport');
   readonly pageRectToViewport = this.binding.method('pageRectToViewport');

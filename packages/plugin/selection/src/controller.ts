@@ -29,7 +29,7 @@ import type {
 } from './contract';
 import type { SelectionSegment } from './geometry';
 import type { SelectionHostCapability } from './host-contract';
-import { readableCharAt, readingOf, readingRanges } from './reading';
+import { caretAt, readableCharAt, readingOf, readingRanges } from './reading';
 import {
   clearSelection,
   contentChangedPagesOf,
@@ -460,6 +460,9 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
     return true;
   }
 
+  /** The last point a drag reached on a page whose geometry was still loading (Lampnote). */
+  let pendingExtend: { page: PageRef; point: Point } | null = null;
+
   function extendTo(target: PageRef | number, point: Point): void {
     ctx.assertAllowed(SELECT_SCOPE, 'selection.extendTo');
     const page = ctx.pageOf(target).ref;
@@ -467,12 +470,44 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
     if (!current) return;
     const textLayout = geometryFor(page);
     if (!textLayout) {
-      void ensureLoaded(page); // extended onto a page not loaded yet: lands on arrival
+      // Extended onto a page not loaded yet (a drag that scrolls the view
+      // there): it lands on arrival, even if the pointer has stopped.
+      const wanted = { page, point };
+      pendingExtend = wanted;
+      void ensureLoaded(page).then(() => {
+        if (pendingExtend !== wanted) return;
+        pendingExtend = null;
+        if (state().selecting && state().selection && geometryFor(page)) extendTo(page, point);
+      });
       return;
     }
+    pendingExtend = null;
     const glyph = glyphAt(textLayout, point);
-    if (glyph == null) return; // off-text: keep the last focus
-    recompute({ anchor: current.anchor, focus: { page, glyph } });
+    if (glyph != null) {
+      recompute({ anchor: current.anchor, focus: { page, glyph } });
+      return;
+    }
+    // Off the letters (Lampnote): a margin, a gap between lines, past the
+    // text's top or end, or off the page: the nearest place in the text.
+    const reading = readingOf(textLayout);
+    const caret = caretAt(reading, point);
+    if (caret == null) return; // a page without text: keep the last focus
+    let focus: GlyphPosition;
+    if (typeof caret === 'number') focus = { page, glyph: caret };
+    else {
+      const index = pageIndexOf(page);
+      const anchorIndex = pageIndexOf(current.anchor.page);
+      const before = index > anchorIndex ? pageAtIndex(index - 1) : undefined;
+      const next = index < anchorIndex ? pageAtIndex(index + 1) : undefined;
+      if (caret === 'before') {
+        // Above a later page's text: the selection ends with the page before it.
+        focus = before ? { page: before, glyph: OPEN_END } : { page, glyph: reading.at[0] };
+      } else {
+        // Below an earlier page's text: the selection starts with the page after it.
+        focus = next ? { page: next, glyph: 0 } : { page, glyph: reading.at[reading.readable - 1] };
+      }
+    }
+    recompute({ anchor: current.anchor, focus });
   }
 
   // ── text extraction ──
