@@ -8,11 +8,13 @@
  * selected everything drawn in between and skipped the box itself; a
  * pointer over the watermark's letters started the selection on them.
  *
- * Here the page's lines are put in the order a reader takes them: a line
- * comes after every line that stands above it in the same column (above it,
- * and overlapping it from side to side). Lines with no such tie keep the
- * order they were drawn in, so columns, tables and anything already in
- * order stay as they are. Text turned off the page's axes (a diagonal
+ * Here the page's lines are put in the order a reader takes them. Lines
+ * drawn one after another as text flows make a block (a paragraph, a table
+ * row by row, a box), which keeps its drawn order; a block comes after every
+ * block with a line standing above one of its lines in the same column (above
+ * it, and overlapping it from side to side). Blocks with no such tie keep the
+ * order they were drawn in, so columns, tables and anything already in order
+ * stay as they are (see `orderPieces`). Text turned off the page's axes (a diagonal
  * watermark or stamp) is set apart as decoration: it is never hit by the
  * pointer, selected or copied, unless it is most of the page's text.
  */
@@ -220,79 +222,114 @@ function standsAbove(b: Piece, a: Piece): boolean {
   return Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5;
 }
 
+/** Whether line `next`, drawn right after `prev`, goes on the same flow of text (a block). */
+function flowsOn(prev: Piece, next: Piece, blockLeft: number, blockRight: number): boolean {
+  const prevH = prev.bottom - prev.top;
+  const nextH = next.bottom - next.top;
+  const overlap = Math.min(prev.bottom, next.bottom) - Math.max(prev.top, next.top);
+  // On the same line: going on to the right (the next cell of a table row, the next part of a line).
+  if (overlap >= 0.3 * Math.min(prevH, nextH)) return next.left >= prev.left;
+  // The next line: just below (no wider a gap than a line and a half) and under the block.
+  const h = Math.max(prevH, nextH);
+  const gap = next.top - prev.bottom;
+  if (gap < -0.25 * h || gap > 1.5 * h) return false;
+  return Math.min(blockRight, next.right) - Math.max(blockLeft, next.left) > 0;
+}
+
 /**
- * The lines in reading order: a line goes after every line above it that it
- * overlaps from side to side.
+ * The lines in reading order.
  *
- * Which of the lines free to go comes next is settled by the drawn order with
- * the lines drawn out of place put back first: each line, as it was drawn, is
- * put after the last line above it and before the first line after that which
- * stands below it. A box drawn after everything else (a browser draws a
- * bordered note last) so lands where it stands on the page, as one block, and
- * the rest keep their order: a table stays row by row. (Taking the drawn order
- * itself as the tie-break let a table's right-hand cells, free once the box's
- * wide lines had gone, jump ahead of the box's last, narrower line: a drag from
- * the box into the table then took only the columns at the pointer's side.)
+ * Lines drawn one after another as text flows (each on the same line to the
+ * right of the one before, or on the next line under it) make a block: a
+ * paragraph, a whole table row by row, a box. A block keeps the order it was
+ * drawn in, and the blocks are put in order as wholes: a block goes after every
+ * block that has a line above one of its lines, overlapping it from side to
+ * side; among the blocks free to go, the one drawn first goes. So a box drawn
+ * after everything else (a browser draws a bordered note last) lands where it
+ * stands, a footer drawn first goes last, columns side by side keep their order,
+ * and a table is never split. (Ordering line by line let a table's cells go
+ * apart: a box drawn last whose short last line stood over only the table's
+ * left-hand columns held those back while the right-hand cells went ahead, so a
+ * drag from the box into the table took only the columns on the pointer's side.)
  */
 function orderPieces(pieces: Piece[]): number[] {
   const m = pieces.length;
   const drawn = pieces.map((_, k) => k);
   if (m < 2 || m > MAX_PIECES) return drawn;
 
-  // ── the drawn order, with lines drawn out of place put back ──
-  const placed: number[] = [];
+  // ── blocks, in the order they were drawn ──
+  const blocks: number[][] = [];
+  const blockOf = new Int32Array(m);
+  let current: number[] | null = null;
+  let last: Piece | null = null;
+  let left = 0;
+  let right = 0;
   for (let k = 0; k < m; k++) {
     const P = pieces[k];
     if (Number.isNaN(P.left)) {
-      // A line of characters without a box: it stays after the line drawn before it.
-      const before = k > 0 ? placed.indexOf(k - 1) : -1;
-      placed.splice(before + 1, 0, k);
+      // Characters without a box (a line's end): they go with the block they are in.
+      if (!current) blocks.push((current = []));
+      current.push(k);
+      blockOf[k] = blocks.length - 1;
       continue;
     }
-    let lo = 0;
-    for (let i = 0; i < placed.length; i++) if (standsAbove(pieces[placed[i]], P)) lo = i + 1;
-    let at = placed.length;
-    for (let i = lo; i < placed.length; i++) {
-      if (standsAbove(P, pieces[placed[i]])) {
-        at = i;
-        break;
-      }
+    if (current && last && flowsOn(last, P, left, right)) {
+      current.push(k);
+      left = Math.min(left, P.left);
+      right = Math.max(right, P.right);
+    } else if (current && !last) {
+      current.push(k); // a block that so far had only characters without a box
+      left = P.left;
+      right = P.right;
+    } else {
+      blocks.push((current = [k]));
+      left = P.left;
+      right = P.right;
     }
-    placed.splice(at, 0, k);
+    last = P;
+    blockOf[k] = blocks.length - 1;
   }
-  const rank = new Int32Array(m);
-  placed.forEach((k, i) => (rank[k] = i));
+  const count = blocks.length;
+  if (count < 2) return drawn;
 
-  // ── every line after the lines above it (Kahn's ordering), ties by that rank ──
-  const after: number[][] = pieces.map(() => []);
-  const waiting = new Int32Array(m);
+  // ── which block goes before which: one with a line above a line of the other ──
+  // (Where each has a line above the other, as a box floated beside a paragraph
+  // does, neither waits: the drawn order decides.)
+  const above = new Uint8Array(count * count); // above[b * count + a]: block b has a line above one of a's
   for (let a = 0; a < m; a++) {
     for (let b = 0; b < m; b++) {
-      if (a === b || !standsAbove(pieces[b], pieces[a])) continue;
-      after[b].push(a); // B before A
-      waiting[a]++;
+      const A = blockOf[a];
+      const B = blockOf[b];
+      if (A === B || above[B * count + A]) continue;
+      if (standsAbove(pieces[b], pieces[a])) above[B * count + A] = 1;
     }
   }
-  const done = new Uint8Array(m);
+  const after: number[][] = blocks.map(() => []);
+  const waiting = new Int32Array(count);
+  for (let A = 0; A < count; A++) {
+    for (let B = 0; B < count; B++) {
+      if (A === B || !above[B * count + A] || above[A * count + B]) continue;
+      after[B].push(A);
+      waiting[A]++;
+    }
+  }
+
+  // ── Kahn's ordering of the blocks; the earliest drawn among those free goes next ──
+  const done = new Uint8Array(count);
   const out: number[] = [];
-  let from = 0;
-  while (out.length < m) {
+  for (let placed = 0; placed < count; placed++) {
     let next = -1;
-    for (let i = from; i < m; i++) {
-      const k = placed[i];
-      if (!done[k] && waiting[k] === 0) {
-        next = k;
+    for (let B = 0; B < count; B++) {
+      if (!done[B] && waiting[B] === 0) {
+        next = B;
         break;
       }
     }
-    if (next < 0) {
-      // (Cannot happen: "above" orders lines from the top down.) Keep the drawn order.
-      return drawn;
-    }
+    // Blocks that wait on each other round a circle: the earliest drawn of them goes.
+    if (next < 0) for (let B = 0; B < count && next < 0; B++) if (!done[B]) next = B;
     done[next] = 1;
-    out.push(next);
-    for (const a of after[next]) waiting[a]--;
-    while (from < m && done[placed[from]]) from++;
+    out.push(...blocks[next]);
+    for (const A of after[next]) waiting[A]--;
   }
   return out;
 }

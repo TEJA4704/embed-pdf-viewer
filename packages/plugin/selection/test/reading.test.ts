@@ -133,6 +133,35 @@ describe('reading order (Lampnote)', () => {
     );
   });
 
+  it('a footer drawn first, narrower than the table, still goes last, and the table stays whole', () => {
+    // The owner's page 24 as PDFium reads it: the header, the footer (drawn
+    // early, starting right of the table's first column), the text, the
+    // heading and the table row by row, and last the box.
+    const parts: Array<[string, number, number]> = [
+      ['Header', 200, 10],
+      ['Fun fact', 40, 300],
+      ['text', 10, 30],
+      ['Heading', 10, 130],
+      ['#', 10, 150],
+      ['Name', 40, 150],
+      ['Code', 200, 150],
+      ['1', 10, 170],
+      ['Two Sum', 40, 170],
+      ['C1', 200, 170],
+      ['From my notebook', 14, 70],
+      ['Most bugs', 20, 90],
+    ];
+    let start = 0;
+    const runs = parts.map(([text, x, y]) => {
+      const run = line(start, text, x, y);
+      start += text.length;
+      return run;
+    });
+    expect(readText(layoutOf(runs), parts.map(([text]) => text))).toBe(
+      'Header' + 'text' + 'From my notebook' + 'Most bugs' + 'Heading' + '#NameCode' + '1Two SumC1' + 'Fun fact',
+    );
+  });
+
   it('finds where a drag off the letters stands: margins, gaps between lines, past the text', () => {
     const texts = ['first line', 'second line', 'L', 'R'];
     const layout = layoutOf([
