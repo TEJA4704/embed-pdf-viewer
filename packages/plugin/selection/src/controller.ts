@@ -29,6 +29,7 @@ import type {
 } from './contract';
 import type { SelectionSegment } from './geometry';
 import type { SelectionHostCapability } from './host-contract';
+import { readableCharAt, readingOf, readingRanges } from './reading';
 import {
   clearSelection,
   contentChangedPagesOf,
@@ -130,7 +131,48 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
   /** A page's text layout while it is loaded and current. */
   const geometryFor = snapshotOf;
 
-  const glyphAt = (layout: TextLayout, point: Point): number | null => layout.charAt(point);
+  /** The character at a point. A watermark's letters (decoration) are passed
+   *  over for the text under them, so the pointer never lands on them
+   *  (Lampnote: see ./reading.ts). */
+  const glyphAt = (layout: TextLayout, point: Point): number | null => {
+    const glyph = layout.charAt(point);
+    if (glyph == null) return null;
+    const reading = readingOf(layout);
+    return reading.decor[glyph] ? readableCharAt(reading, point) : glyph;
+  };
+
+  /**
+   * Where a character comes in its page's reading order: the page's first
+   * character stands for its start and its last for its end (select all, a
+   * page), and while the page's geometry is not loaded, its own number.
+   */
+  const readingKey = (position: GlyphPosition): number => {
+    const layout = geometryFor(position.page);
+    if (!layout) return position.glyph;
+    if (position.glyph <= 0) return -1;
+    if (position.glyph >= layout.charCount - 1) return Infinity;
+    return readingOf(layout).pos[position.glyph] ?? position.glyph;
+  };
+
+  /**
+   * The characters a page gives to the selection, as runs of consecutive
+   * characters in reading order (decoration left out); `start` and `end` are
+   * the selection's ends when they are on this page.
+   */
+  function pageRangesOf(
+    textLayout: TextLayout,
+    start: GlyphPosition | null,
+    end: GlyphPosition | null,
+  ): Array<[number, number]> {
+    const reading = readingOf(textLayout);
+    if (reading.readable === 0) return [];
+    const last = reading.readable - 1;
+    const at = (position: GlyphPosition): number => {
+      const key = readingKey(position);
+      return key < 0 ? 0 : key === Infinity ? last : Math.min(key, last);
+    };
+    return readingRanges(reading, start ? at(start) : 0, end ? at(end) : last);
+  }
 
   /** Warm a page's geometry; the returned promise never rejects (see the host contract). */
   function ensureLoaded(page: PageRef): Promise<void> {
@@ -185,9 +227,11 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
   } {
     const anchorPageIndex = pageIndexOf(selection.anchor.page);
     const focusPageIndex = pageIndexOf(selection.focus.page);
+    // On one page, the one that comes first in reading order (Lampnote).
     const anchorFirst =
       anchorPageIndex < focusPageIndex ||
-      (anchorPageIndex === focusPageIndex && selection.anchor.glyph <= selection.focus.glyph);
+      (anchorPageIndex === focusPageIndex &&
+        readingKey(selection.anchor) <= readingKey(selection.focus));
     return anchorFirst
       ? { start: selection.anchor, end: selection.focus, direction: 'forward' }
       : { start: selection.focus, end: selection.anchor, direction: 'backward' };
@@ -226,9 +270,15 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
         void ensureLoaded(page); // recomputes on arrival
         continue;
       }
-      const from = i === startPageIndex ? start.glyph : 0;
-      const to = i === endPageIndex ? end.glyph : textLayout.charCount - 1;
-      segments[page.objectNumber] = textLayout.segments({ start: from, count: to - from + 1 });
+      // What lies between the ends in reading order, line by line (Lampnote).
+      const ranges = pageRangesOf(
+        textLayout,
+        i === startPageIndex ? start : null,
+        i === endPageIndex ? end : null,
+      );
+      segments[page.objectNumber] = ranges.flatMap(([from, to]) =>
+        textLayout.segments({ start: from, count: to - from + 1 }),
+      );
     }
     ctx.state.update(setSelection, clamped, segments);
   }
@@ -443,8 +493,61 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
 
   async function readText(options?: OperationOptions): Promise<string> {
     ctx.assertAllowed(COPY_SCOPE, 'selection.readText');
-    const range = readModel().snapshot.range;
-    return range ? readRange(range, options) : '';
+    const selection = state().selection;
+    return selection ? readSelection(selection, options) : '';
+  }
+
+  /**
+   * The selection's text in reading order, as it is highlighted (Lampnote):
+   * each page's lines between the ends, watermark left out. A page whose
+   * geometry is not loaded gives its text in the order it was drawn.
+   */
+  async function readSelection(
+    selection: SelectionRange,
+    options?: OperationOptions,
+  ): Promise<string> {
+    const { start, end } = orderedEnds(selection);
+    const startPageIndex = pageIndexOf(start.page);
+    const endPageIndex = pageIndexOf(end.page);
+    if (startPageIndex < 0 || endPageIndex < 0) return '';
+    const spans: Array<{ page: PageRef; ranges: Array<[number, number]> }> = [];
+    for (let i = startPageIndex; i <= endPageIndex; i++) {
+      const page = pageAtIndex(i);
+      if (!page) continue;
+      const textLayout = geometryFor(page);
+      const from = i === startPageIndex ? start : null;
+      const to = i === endPageIndex ? end : null;
+      spans.push({
+        page,
+        ranges: textLayout
+          ? pageRangesOf(textLayout, from, to)
+          : [[from ? Math.max(0, from.glyph) : 0, to ? to.glyph : OPEN_END - 1]],
+      });
+    }
+    const signal = options?.signal;
+    const parts: string[] = new Array(spans.length);
+    for (let base = 0; base < spans.length; base += TEXT_READ_CONCURRENCY) {
+      if (signal?.aborted) {
+        throw new PluginError('operation-cancelled', 'selection', 'reading the text was cancelled');
+      }
+      const batch = spans.slice(base, base + TEXT_READ_CONCURRENCY);
+      const snapshots = await ctx.cancellable(
+        signal,
+        Promise.all(batch.map((span) => pageText(span.page))),
+      );
+      snapshots.forEach((snapshot, index) => {
+        let text = '';
+        for (const [from, to] of batch[index].ranges) {
+          const piece = sliceText(snapshot, { start: from, count: to - from + 1 });
+          if (!piece) continue;
+          // Lines that were not drawn one after the other: each on a line of its own.
+          if (text && !/[\r\n]$/.test(text)) text += '\r\n';
+          text += piece;
+        }
+        parts[base + index] = text;
+      });
+    }
+    return parts.join('\n');
   }
 
   async function readTextInRange(range: TextRange, options?: OperationOptions): Promise<string> {
