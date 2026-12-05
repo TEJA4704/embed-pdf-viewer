@@ -23,7 +23,7 @@ import { LinkToken, type Link, type LinkCapability } from '@embedpdf/plugin-link
 import { LinkToken as LinkHostToken } from '@embedpdf/plugin-link/contract/host';
 import {
   hoverLink,
-  isolatePointerDown,
+  isolateLinkPress,
   isModifiedClick,
   linkActivateContextOf,
   linkAnchorOf,
@@ -58,10 +58,12 @@ function LinkAnchor({
   const press = useRef(onPress);
   press.current = onPress;
   useEffect(
-    () => (ref.current ? isolatePointerDown(ref.current, () => press.current()) : undefined),
+    // A press that moves is handed to the page, so a drag from a link selects text (Lampnote).
+    () => (ref.current ? isolateLinkPress(ref.current, () => press.current()) : undefined),
     [],
   );
-  return <a ref={ref} {...props} />;
+  // Not dragged by the browser as a link: a drag from it selects the text under it (Lampnote).
+  return <a ref={ref} draggable={false} {...props} />;
 }
 
 /**
