@@ -144,4 +144,12 @@ describe('text-select handler — dragging off the text, and Shift+click (Lampno
     handler.onPointerDown(down({ modifiers: { shift: true, alt: false, ctrl: false, meta: false } }));
     expect(calls).toEqual(['begin', 'clear']);
   });
+
+  it('a press beside the pages (a gap) clears a standing selection and leaves the press to others', () => {
+    const { selection, calls } = makeSelection(true);
+    (selection as unknown as { hasSelection: () => boolean }).hasSelection = () => true;
+    const handler = createTextSelectHandler(selection, interaction);
+    expect(handler.onPointerDown(down({ page: undefined }))).toBe(false);
+    expect(calls).toEqual(['clear']);
+  });
 });

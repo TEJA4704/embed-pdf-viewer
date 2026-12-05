@@ -63,6 +63,8 @@ function watchPresses(): void {
     true,
   );
 }
+// From the start: the press before a handle's first one is often the one that brought the handle.
+watchPresses();
 const isMultiClick = (event: PointerEvent): boolean =>
   event.pointerType !== 'touch' &&
   event.timeStamp - pressBefore.t <= MULTI_CLICK_MS &&

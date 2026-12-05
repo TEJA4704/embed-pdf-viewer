@@ -54,7 +54,12 @@ export function createTextSelectHandler(
     onPointerDown: (sample) => {
       anchor = null;
       dragging = false;
-      if (!sample.page) return false; // over a gap — let a lower handler (e.g. scroll) try
+      if (!sample.page) {
+        // Over a gap: a press beside the pages clears the selection, as one on blank
+        // page space does (Lampnote); a lower handler (e.g. scroll) still takes it.
+        if (!sample.modifiers.shift && selection.hasSelection?.()) selection.clear();
+        return false;
+      }
       if (!selection.canSelect()) return false; // nothing here can engage — stay out of the way
       const { ref: page, point } = sample.page;
       const clicks = sample.clickCount ?? 1;
