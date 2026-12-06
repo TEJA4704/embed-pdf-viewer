@@ -95,6 +95,9 @@
   /* The pressed and chosen look: a tint of the accent on the surface, stronger in dark, where a
      light tint barely shows. */
   --embedpdf-accent-tint: color-mix(in srgb, var(--epdf-accent) 8%, var(--epdf-surface));
+  /* The chosen look under the pointer (Lampnote): a deeper tint here; in dark, where words are
+     light, the tint steps back toward the surface instead, so they keep their contrast. */
+  --embedpdf-selected-hover: color-mix(in srgb, var(--embedpdf-accent-tint) 80%, var(--epdf-accent));
 }
 
 .dark {
@@ -114,6 +117,7 @@
     color-mix(in srgb, var(--epdf-text) 28%, transparent)
   );
   --embedpdf-accent-tint: color-mix(in srgb, var(--epdf-accent) 25%, var(--epdf-surface));
+  --embedpdf-selected-hover: color-mix(in srgb, var(--embedpdf-accent-tint) 65%, var(--epdf-surface));
 }
 
 /* Each utility reads the variables where it's used, so a variable set in a part of the viewer
@@ -142,7 +146,7 @@
   /* The current choice under the pointer: a deeper tint, so a chosen row answers the pointer too (Lampnote). */
   /* Words on the chosen tint: the accent a little toward the text, so they read at 4.5:1 (Lampnote). */
   --color-accent-text: color-mix(in srgb, var(--epdf-accent) 55%, var(--epdf-text));
-  --color-selected-hover: color-mix(in srgb, var(--embedpdf-accent-tint) 80%, var(--epdf-accent));
+  --color-selected-hover: var(--embedpdf-selected-hover);
   --color-canvas: var(--epdf-canvas);
   --color-tooltip: var(--epdf-tooltip);
   --color-tooltip-fg: var(--epdf-tooltip-text);
