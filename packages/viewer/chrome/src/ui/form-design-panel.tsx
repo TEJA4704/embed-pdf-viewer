@@ -365,7 +365,7 @@ function Buttons({ field }: { field: FormField & { kind: 'radio' | 'checkbox' } 
                 aria-pressed={isChosen(place)}
                 onClick={() => design.select(place)}
                 className={`hover:bg-hover flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm ${
-                  isChosen(place) ? 'bg-selected text-accent' : 'text-fg'
+                  isChosen(place) ? 'bg-selected text-accent-text' : 'text-fg'
                 }`}
               >
                 <Icon name={radio ? 'formRadio' : 'formCheckbox'} size={14} className="shrink-0" />

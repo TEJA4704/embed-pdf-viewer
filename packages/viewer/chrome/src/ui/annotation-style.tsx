@@ -311,7 +311,7 @@ function OptionRow({
           aria-label={title}
           disabled={disabled}
           onClick={onClick}
-          className={`flex w-full flex-col items-start rounded px-2 py-1.5 text-start text-sm ${disabled ? 'text-fg-muted cursor-not-allowed' : 'hover:bg-hover'} ${selected ? 'bg-selected' : ''} ${selected && !disabled ? 'text-accent' : ''} ${!selected && !disabled ? 'text-fg' : ''}`}
+          className={`flex w-full flex-col items-start rounded px-2 py-1.5 text-start text-sm ${disabled ? 'text-fg-muted cursor-not-allowed' : 'hover:bg-hover'} ${selected ? 'bg-selected' : ''} ${selected && !disabled ? 'text-accent-text' : ''} ${!selected && !disabled ? 'text-fg' : ''}`}
         >
           {children}
           {hint && <span className="text-fg-muted text-xs">{hint}</span>}

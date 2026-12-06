@@ -140,6 +140,8 @@
   --color-active: color-mix(in srgb, var(--epdf-hover) 90%, var(--epdf-text));
   --color-selected: var(--embedpdf-accent-tint);
   /* The current choice under the pointer: a deeper tint, so a chosen row answers the pointer too (Lampnote). */
+  /* Words on the chosen tint: the accent a little toward the text, so they read at 4.5:1 (Lampnote). */
+  --color-accent-text: color-mix(in srgb, var(--epdf-accent) 70%, var(--epdf-text));
   --color-selected-hover: color-mix(in srgb, var(--embedpdf-accent-tint) 80%, var(--epdf-accent));
   --color-canvas: var(--epdf-canvas);
   --color-tooltip: var(--epdf-tooltip);

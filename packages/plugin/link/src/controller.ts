@@ -179,8 +179,13 @@ export function createLinkController(ctx: PluginContext<void>) {
     switch (target.kind) {
       case 'uri':
         return target.uri;
-      case 'goto':
-        return 'Go to destination';
+      case 'goto': {
+        // Where it goes, when the document has that page (Lampnote): a contents page's links
+        // all read "Go to destination" to a screen reader and in their tooltips.
+        const resolution = resolve(target);
+        const index = resolution.kind === 'destination' ? ctx.getPage(resolution.destination.page)?.index : undefined;
+        return index == null ? 'Go to destination' : `Go to page ${index + 1}`;
+      }
       case 'named':
         return target.name;
       default:

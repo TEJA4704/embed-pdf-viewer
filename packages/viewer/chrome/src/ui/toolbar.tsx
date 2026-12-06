@@ -41,7 +41,7 @@ const BTN_BASE =
   'flex h-8 w-auto min-w-8 cursor-pointer items-center justify-center rounded-md p-[5px] transition-colors';
 const BTN_HOVER = 'hover:bg-hover hover:ring hover:ring-accent';
 // The pointer over a pressed button deepens its tint: it answered the pointer with nothing (Lampnote).
-const BTN_ACTIVE = 'border-none bg-selected text-accent shadow ring ring-accent hover:bg-selected-hover';
+const BTN_ACTIVE = 'border-none bg-selected text-accent-text shadow ring ring-accent hover:bg-selected-hover';
 const BTN_DISABLED = 'cursor-not-allowed opacity-50 hover:bg-transparent hover:ring-0';
 /**
  * A button inside the zoom field, whose own colour is the hover colour: the pointer over it takes
@@ -217,7 +217,7 @@ function ZoomControls() {
     <MenuAnchor menuId="zoom" className="relative block">
       {(zoomOpen) => (
         <div className="bg-hover flex items-center rounded">
-          {/* editable zoom percentage */}
+          {/* editable zoom percentage (a ring while the keyboard is in it: Lampnote, it showed nothing) */}
           <form
             onSubmit={submit}
             className="flex min-w-0 flex-nowrap items-center overflow-hidden whitespace-nowrap"
@@ -228,7 +228,7 @@ function ZoomControls() {
               inputMode="numeric"
               pattern="\d*"
               aria-label={t('commands.zoom.level')}
-              className="h-6 w-8 min-w-0 shrink border-0 bg-transparent p-0 text-end text-sm outline-none focus:outline-none"
+              className="h-6 w-8 min-w-0 shrink rounded-sm border-0 bg-transparent p-0 text-end text-sm outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               value={inputValue}
               onChange={(event) => setInputValue(event.target.value.replace(/[^0-9]/g, ''))}
               onBlur={() => {
