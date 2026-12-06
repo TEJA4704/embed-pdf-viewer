@@ -585,6 +585,66 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
     return parts.join('\n');
   }
 
+  /**
+   * The text inside a box on a page, in reading order (Lampnote): each
+   * character whose middle lies in the box, a watermark left out. A character
+   * without a box (a space PDFium made, a line's end) goes with its line when
+   * the characters on both sides of it are in.
+   */
+  async function readTextIn(
+    target: PageRef | number,
+    box: Rect,
+    options?: OperationOptions,
+  ): Promise<string> {
+    ctx.assertAllowed(COPY_SCOPE, 'selection.readTextIn');
+    const page = ctx.pageOf(target).ref;
+    const release = hold(page);
+    try {
+      await ctx.cancellable(options?.signal, geometry.ensureLoaded(page));
+      const layout = geometryFor(page);
+      if (!layout) return '';
+      const reading = readingOf(layout);
+      const n = layout.charCount;
+      const inside = new Uint8Array(n);
+      for (let i = 0; i < n; i++) {
+        if (reading.decor[i]) continue;
+        const left = reading.boxes[i * 4];
+        if (Number.isNaN(left)) continue;
+        const cx = (left + reading.boxes[i * 4 + 2]) / 2;
+        const cy = (reading.boxes[i * 4 + 1] + reading.boxes[i * 4 + 3]) / 2;
+        if (cx >= box.x && cx <= box.x + box.width && cy >= box.y && cy <= box.y + box.height) inside[i] = 1;
+      }
+      // Characters without a box between two that are in.
+      let lastIn = -1;
+      for (let i = 0; i < n; i++) {
+        if (!Number.isNaN(reading.boxes[i * 4])) {
+          if (inside[i] && lastIn >= 0) for (let k = lastIn + 1; k < i; k++) inside[k] = 1;
+          lastIn = inside[i] ? i : -1;
+        }
+      }
+      const ranges: Array<[number, number]> = [];
+      for (let p = 0; p < reading.readable; p++) {
+        const c = reading.at[p];
+        if (!inside[c]) continue;
+        const last = ranges[ranges.length - 1];
+        if (last && c === last[1] + 1) last[1] = c;
+        else ranges.push([c, c]);
+      }
+      if (!ranges.length) return '';
+      const snapshot = await ctx.cancellable(options?.signal, pageText(page));
+      let text = '';
+      for (const [from, to] of ranges) {
+        const piece = sliceText(snapshot, { start: from, count: to - from + 1 });
+        if (!piece) continue;
+        if (text && !/[\r\n]$/.test(text)) text += '\r\n';
+        text += piece;
+      }
+      return text.replace(/\s+$/, '');
+    } finally {
+      release();
+    }
+  }
+
   async function readTextInRange(range: TextRange, options?: OperationOptions): Promise<string> {
     ctx.assertAllowed(COPY_SCOPE, 'selection.readTextInRange');
     return readRange(range, options);
@@ -698,6 +758,7 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
     getAnchor: () => readModel().anchor,
     readText,
     readTextInRange,
+    readTextIn,
     onChanged: changed.on,
     onCommitted: committed.on,
     onCleared: cleared.on,

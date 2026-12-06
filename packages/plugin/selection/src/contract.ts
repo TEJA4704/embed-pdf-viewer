@@ -269,6 +269,14 @@ export interface SelectionCapability extends SettingsApi<SelectionSettings> {
    * document.
    */
   readTextInRange(range: TextRange, options?: OperationOptions): Promise<string>;
+  /**
+   * The text inside a box on a page (page space, from the top-left, y down):
+   * every character whose middle lies in it, in reading order, a watermark
+   * left out, lines that do not follow one another each on a line of their
+   * own. For "copy the text of this area" (Lampnote). Rejects as
+   * {@link readText} does.
+   */
+  readTextIn(page: PageRef | number, box: { x: number; y: number; width: number; height: number }, options?: OperationOptions): Promise<string>;
 
   // ── events ──
   /** The range or its segments changed, whoever changed them. */

@@ -543,9 +543,10 @@ const ROW_CLASS = `${ROW_BASE} text-fg-secondary hover:bg-hover focus-visible:bg
 /**
  * The current choice: the accent look of an active toolbar button, so "on" reads the same
  * everywhere and never looks like the row the keyboard is on. The keyboard on it adds an inset
- * ring; with forced colors, where backgrounds go, an outline marks it.
+ * ring; with forced colors, where backgrounds go, an outline marks it. The pointer over it deepens
+ * the tint (Lampnote: a chosen row did not answer the pointer at all).
  */
-const CHOSEN_ROW_CLASS = `${ROW_BASE} bg-selected text-accent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2`;
+const CHOSEN_ROW_CLASS = `${ROW_BASE} bg-selected text-accent hover:bg-selected-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2`;
 
 /**
  * The tooltip of a row that can't run: why, beside the row. A row shows its label and its

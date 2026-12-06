@@ -11,5 +11,6 @@ export const SelectionToken = createCapabilityToken<SelectionCapability>('select
   promises: {
     readText: true,
     readTextInRange: true,
+    readTextIn: true,
   },
 });

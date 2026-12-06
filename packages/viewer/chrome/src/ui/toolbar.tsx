@@ -40,7 +40,8 @@ import { useTooltip, type TooltipContent } from './tooltip';
 const BTN_BASE =
   'flex h-8 w-auto min-w-8 cursor-pointer items-center justify-center rounded-md p-[5px] transition-colors';
 const BTN_HOVER = 'hover:bg-hover hover:ring hover:ring-accent';
-const BTN_ACTIVE = 'border-none bg-selected text-accent shadow ring ring-accent';
+// The pointer over a pressed button deepens its tint: it answered the pointer with nothing (Lampnote).
+const BTN_ACTIVE = 'border-none bg-selected text-accent shadow ring ring-accent hover:bg-selected-hover';
 const BTN_DISABLED = 'cursor-not-allowed opacity-50 hover:bg-transparent hover:ring-0';
 /** A primary button: filled in the accent, a darker fill while it's pressed. */
 const BTN_PRIMARY = 'bg-accent text-on-accent hover:bg-accent-hover';

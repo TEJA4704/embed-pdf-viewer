@@ -38,6 +38,7 @@ export class EpdfSelection extends pluginService({
     'clear',
     'readText',
     'readTextInRange',
+    'readTextIn',
     'listSegments',
     'listRects',
     'getAnchor',
