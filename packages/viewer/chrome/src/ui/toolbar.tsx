@@ -43,6 +43,12 @@ const BTN_HOVER = 'hover:bg-hover hover:ring hover:ring-accent';
 // The pointer over a pressed button deepens its tint: it answered the pointer with nothing (Lampnote).
 const BTN_ACTIVE = 'border-none bg-selected text-accent shadow ring ring-accent hover:bg-selected-hover';
 const BTN_DISABLED = 'cursor-not-allowed opacity-50 hover:bg-transparent hover:ring-0';
+/**
+ * A button inside the zoom field, whose own colour is the hover colour: the pointer over it takes
+ * the shade beyond (Lampnote: its hover colour was the field's, so only a 1px ring showed).
+ */
+const fieldButtonClass = (enabled = true): string =>
+  `${BTN_BASE} ${enabled ? 'hover:bg-active hover:ring hover:ring-accent' : BTN_DISABLED}`;
 /** A primary button: filled in the accent, a darker fill while it's pressed. */
 const BTN_PRIMARY = 'bg-accent text-on-accent hover:bg-accent-hover';
 const BTN_PRIMARY_ACTIVE = 'border-none bg-accent-active text-on-accent shadow';
@@ -240,7 +246,7 @@ function ZoomControls() {
               aria-expanded={zoomOpen}
               aria-label={zoomMenu.label}
               part={buttonPart(false)}
-              className={buttonClass(false)}
+              className={fieldButtonClass()}
               onClick={() => shell?.toggleMenu('zoom')}
             >
               <Icon name="chevronDown" size={20} />
@@ -254,7 +260,7 @@ function ZoomControls() {
               aria-label={zoomOut.label}
               disabled={!zoomOut.enabled}
               part={buttonPart(false)}
-              className={buttonClass(false, zoomOut.enabled)}
+              className={fieldButtonClass(zoomOut.enabled)}
               onClick={() => commands.execute('zoom:out')}
             >
               <Icon name="zoomOut" size={20} />
@@ -268,7 +274,7 @@ function ZoomControls() {
               aria-label={zoomIn.label}
               disabled={!zoomIn.enabled}
               part={buttonPart(false)}
-              className={buttonClass(false, zoomIn.enabled)}
+              className={fieldButtonClass(zoomIn.enabled)}
               onClick={() => commands.execute('zoom:in')}
             >
               <Icon name="zoomIn" size={20} />
